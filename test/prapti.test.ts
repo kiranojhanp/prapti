@@ -258,7 +258,7 @@ describe("Prapti Class Fixes", () => {
     expect(capturedHeaders?.get("x-undefined")).toBeNull();
   });
 
-  test("should not set content-type for validated JSON body when headers are validated", async () => {
+  test("should set content-type for validated JSON body when headers are validated", async () => {
     let capturedBody: any;
     let capturedHeaders: Headers | undefined;
 
@@ -283,7 +283,7 @@ describe("Prapti Class Fixes", () => {
     });
 
     expect(capturedBody).toBe(JSON.stringify({ foo: "bar" }));
-    expect(capturedHeaders?.get("content-type")).toBeNull();
+    expect(capturedHeaders?.get("content-type")).toBe("application/json");
   });
 
   test("should treat vendor JSON content-type as JSON for invalid string bodies", async () => {

@@ -3,9 +3,13 @@ import type {
   InferOutput,
   PraptiConfig,
   PraptiOptions,
+  PraptiRequestContext,
+  ResponseHeaderValidation,
   SerializationAdapter,
   ValidationAdapter,
+  ValidationSource,
 } from "./types";
+import { PraptiValidationError } from "./errors";
 import { ValidatedResponse } from "./response";
 import {
   formDataToObject,
@@ -37,6 +41,7 @@ const defaultSerializer: SerializationAdapter = {
 export class Prapti<TSchema = unknown> {
   private serializer: SerializationAdapter;
   private headerValidationMode: HeaderValidationMode;
+  private responseHeaderValidation: ResponseHeaderValidation;
 
   /**
    * Create a new Prapti instance
@@ -49,6 +54,28 @@ export class Prapti<TSchema = unknown> {
   ) {
     this.serializer = config.serializer ?? defaultSerializer;
     this.headerValidationMode = config.headerValidationMode ?? "preserve";
+    this.responseHeaderValidation = config.responseHeaderValidation ?? "lazy";
+
+    // Keep the documented `const { fetch } = prapti(adapter)` usage working:
+    // a bare method reference would otherwise lose its `this` binding.
+    this.fetch = this.fetch.bind(this);
+  }
+
+  private async parseData<TResult>(
+    schema: TSchema,
+    data: unknown,
+    source: ValidationSource,
+    request: PraptiRequestContext
+  ): Promise<TResult> {
+    try {
+      const result = this.adapter.parseAsync
+        ? await this.adapter.parseAsync(schema, data)
+        : await this.adapter.parse(schema, data);
+      return result as TResult;
+    } catch (cause) {
+      if (cause instanceof PraptiValidationError) throw cause;
+      throw new PraptiValidationError(source, request, cause);
+    }
   }
 
   /**
@@ -131,6 +158,19 @@ export class Prapti<TSchema = unknown> {
     const responseBodySchema = validate?.response?.body;
     const responseHeadersSchema = validate?.response?.headers as TResponseHeadersSchema | undefined;
 
+    const requestContext: PraptiRequestContext = {
+      url:
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url,
+      method: (
+        fetchOptions.method ??
+        (input instanceof Request ? input.method : "GET")
+      ).toUpperCase(),
+    };
+
     let finalBody: BodyInit | null | undefined;
     let finalHeaders = new Headers();
     const rawHeaders = this.headersToObject(headers);
@@ -144,9 +184,11 @@ export class Prapti<TSchema = unknown> {
         });
       }
 
-      const validatedHeaders = this.adapter.parse(
+      const validatedHeaders = await this.parseData<Record<string, unknown>>(
         requestHeadersSchema,
-        rawHeaders
+        rawHeaders,
+        "request.headers",
+        requestContext
       );
 
       if (validatedHeaders && typeof validatedHeaders === "object") {
@@ -203,7 +245,12 @@ export class Prapti<TSchema = unknown> {
         }
 
         // Validate request data against schema
-        const validatedData = this.adapter.parse(requestBodySchema, parsedBody);
+        const validatedData = await this.parseData<unknown>(
+          requestBodySchema,
+          parsedBody,
+          "request.body",
+          requestContext
+        );
 
         // Process the validated data based on original body type
         if (body instanceof FormData) {
@@ -231,12 +278,7 @@ export class Prapti<TSchema = unknown> {
           }
 
           // Set content type if not already specified
-          const canAutoSetContentType = !requestHeadersSchema;
-          if (
-            usedJsonSerializer &&
-            canAutoSetContentType &&
-            !finalHeaders.has("Content-Type")
-          ) {
+          if (usedJsonSerializer && !finalHeaders.has("Content-Type")) {
             finalHeaders.set("Content-Type", "application/json");
           }
         }
@@ -280,7 +322,9 @@ export class Prapti<TSchema = unknown> {
       this.adapter,
       responseBodySchema,
       responseHeadersSchema,
-      this.serializer
+      this.serializer,
+      requestContext,
+      this.responseHeaderValidation
     );
   }
 }

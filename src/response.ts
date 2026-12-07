@@ -1,4 +1,11 @@
-import type { ValidationAdapter, InferOutput, SerializationAdapter } from "./types";
+import type {
+  ValidationAdapter,
+  InferOutput,
+  SerializationAdapter,
+  PraptiRequestContext,
+  ResponseHeaderValidation,
+} from "./types";
+import { PraptiValidationError } from "./errors";
 import {
   formDataToObject,
   objectToFormData,
@@ -12,52 +19,84 @@ const defaultSerializer: SerializationAdapter = {
 };
 
 /**
- * Enhanced Response class with validation-aware methods
- * Extends native Response to provide type-safe data parsing
+ * Enhanced Response class with validation-aware methods.
+ *
+ * Extends native `Response` and preserves `url`, `redirected`, and `type`
+ * (which the `Response` constructor cannot carry over) so it stays a
+ * drop-in replacement. The underlying body is adopted directly instead of
+ * cloned, avoiding a teed stream and its buffering overhead.
  */
 export class ValidatedResponse<
   T = unknown,
-  THeadersSchema = unknown,
+  THeadersSchema = never,
   TSchema = unknown
 > extends Response {
   private validatedHeadersCache:
     | InferOutput<THeadersSchema>
     | Record<string, string>
     | undefined = undefined;
+  private hasValidatedHeaders = false;
+
+  private readonly responseUrl: string;
+  private readonly responseRedirected: boolean;
+  private readonly responseType: ResponseType;
+  private readonly request: PraptiRequestContext;
+  private readonly headerValidation: ResponseHeaderValidation;
 
   constructor(
     response: Response,
     private adapter: ValidationAdapter<TSchema>,
     private responseSchema?: TSchema,
-    private responseHeadersSchema?: THeadersSchema & TSchema,
-    private serializer: SerializationAdapter = defaultSerializer
+    private responseHeadersSchema?: THeadersSchema,
+    private serializer: SerializationAdapter = defaultSerializer,
+    request: PraptiRequestContext = { url: "", method: "GET" },
+    headerValidation: ResponseHeaderValidation = "lazy"
   ) {
-    const baseResponse = response.bodyUsed ? response : response.clone();
-    super(baseResponse.body, baseResponse);
+    const body = response.bodyUsed ? null : response.body;
+    super(body, response);
     Object.setPrototypeOf(this, ValidatedResponse.prototype);
 
-    // Validate response headers if schema provided
-    if (responseHeadersSchema) {
+    this.responseUrl = response.url;
+    this.responseRedirected = response.redirected;
+    this.responseType = response.type;
+    this.request = request;
+    this.headerValidation = headerValidation;
+
+    if (this.responseHeadersSchema && this.headerValidation === "eager") {
       this.validateResponseHeaders();
     }
   }
 
-  /**
-   * Validate response headers against schema
-   * @private
-   */
-  private validateResponseHeaders(): void {
-    if (!this.responseHeadersSchema) return;
+  /** Original response URL, preserved from the wrapped response. */
+  override get url(): string {
+    return this.responseUrl;
+  }
 
-    // Convert Headers to plain object for validation
+  /** Original redirect flag, preserved from the wrapped response. */
+  override get redirected(): boolean {
+    return this.responseRedirected;
+  }
+
+  /** Original response type, preserved from the wrapped response. */
+  override get type(): ResponseType {
+    return this.responseType;
+  }
+
+  private validateResponseHeaders(): void {
+    if (!this.responseHeadersSchema || this.hasValidatedHeaders) return;
+
     const headersObj = this.rawHeaders();
 
-    // Validate headers - this will throw if validation fails
-    // Store result in cache
-    this.validatedHeadersCache = this.adapter.parse(
-      this.responseHeadersSchema,
-      headersObj
-    ) as InferOutput<THeadersSchema>;
+    try {
+      this.validatedHeadersCache = this.adapter.parse(
+        this.responseHeadersSchema as unknown as TSchema,
+        headersObj
+      ) as InferOutput<THeadersSchema>;
+    } catch (cause) {
+      throw new PraptiValidationError("response.headers", this.request, cause);
+    }
+
+    this.hasValidatedHeaders = true;
   }
 
   /**
@@ -65,32 +104,23 @@ export class ValidatedResponse<
    * Returns the schema-validated result if a response headers schema was provided,
    * otherwise returns a plain lowercase-keyed object of all response headers.
    */
-  get validatedHeaders(): THeadersSchema extends infer S ? InferOutput<S> : Record<string, string> {
-    type R = THeadersSchema extends infer S ? InferOutput<S> : Record<string, string>;
+  get validatedHeaders(): [THeadersSchema] extends [never]
+    ? Record<string, string>
+    : InferOutput<THeadersSchema> {
+    type R = [THeadersSchema] extends [never]
+      ? Record<string, string>
+      : InferOutput<THeadersSchema>;
 
-    if (this.responseHeadersSchema) {
-      // Return cached result if available (populated eagerly in constructor)
-      if (this.validatedHeadersCache !== undefined) {
-        return this.validatedHeadersCache as R;
-      }
-
-      // Fallback: re-validate if cache is somehow empty
-      const headersObj: Record<string, string> = {};
-      this.headers.forEach((value, key) => {
-        headersObj[key.toLowerCase()] = value;
-      });
-      this.validatedHeadersCache = this.adapter.parse(
-        this.responseHeadersSchema,
-        headersObj
-      ) as InferOutput<THeadersSchema>;
-      return this.validatedHeadersCache as R;
+    if (!this.responseHeadersSchema) {
+      return this.rawHeaders() as R;
     }
 
-    return this.rawHeaders() as unknown as R;
+    this.validateResponseHeaders();
+    return this.validatedHeadersCache as R;
   }
 
   /**
-   * Get raw response headers as a lowercase-keyed object.
+   * Get raw response headers as an lowercase-keyed object.
    */
   rawHeaders(): Record<string, string> {
     const headersObj: Record<string, string> = {};
@@ -104,6 +134,20 @@ export class ValidatedResponse<
   // Response parsing methods
   // -------------------------
 
+  private async parseResponseBody(data: unknown): Promise<T> {
+    if (!this.responseSchema) return data as T;
+
+    try {
+      const result = this.adapter.parseAsync
+        ? await this.adapter.parseAsync(this.responseSchema, data)
+        : await this.adapter.parse(this.responseSchema, data);
+      return result as T;
+    } catch (cause) {
+      if (cause instanceof PraptiValidationError) throw cause;
+      throw new PraptiValidationError("response.body", this.request, cause);
+    }
+  }
+
   /**
    * Parse JSON response and validate with schema if provided
    * @returns Promise resolving to validated JSON data
@@ -111,11 +155,7 @@ export class ValidatedResponse<
   async json(): Promise<T> {
     const text = await super.text();
     const data = this.serializer.parse(text);
-    return (
-      this.responseSchema
-        ? this.adapter.parse(this.responseSchema, data)
-        : data
-    ) as T;
+    return this.parseResponseBody(data);
   }
 
   /**
@@ -150,31 +190,28 @@ export class ValidatedResponse<
    */
   async formData(): Promise<FormData> {
     const formData = await super.formData();
+    if (!this.responseSchema) return formData;
 
-    if (this.responseSchema) {
-      // Convert FormData to plain object for validation
-      const obj = formDataToObject(formData);
+    // Convert FormData to plain object for validation
+    const obj = formDataToObject(formData);
 
-      // Validate the object against schema
-      const validatedData = this.adapter.parse(this.responseSchema, obj);
+    // Validate the object against schema
+    const validatedData = await this.parseResponseBody(obj);
 
-      // If validation changes data, create new FormData with validated values
-      if (validatedData && typeof validatedData === "object") {
-        return objectToFormData(
-          validatedData as Record<string, unknown>,
-          this.serializer.formDataValueMode ?? "native"
-        );
-      } else {
-        // If schema returns non-object (e.g. primitive), we can't represent it as FormData.
-        // It's likely a schema mismatch or transformation to non-FormData structure.
-        // Throwing error is safer than returning unvalidated original data.
-        throw new Error(
-          "Schema validation result is not an object, cannot be converted to FormData"
-        );
-      }
+    // If validation changes data, create new FormData with validated values
+    if (validatedData && typeof validatedData === "object") {
+      return objectToFormData(
+        validatedData as Record<string, unknown>,
+        this.serializer.formDataValueMode ?? "native"
+      );
     }
 
-    return formData;
+    // If schema returns non-object (e.g. primitive), we can't represent it as FormData.
+    // It's likely a schema mismatch or transformation to non-FormData structure.
+    // Throwing error is safer than returning unvalidated original data.
+    throw new Error(
+      "Schema validation result is not an object, cannot be converted to FormData"
+    );
   }
 
   /**
@@ -184,25 +221,22 @@ export class ValidatedResponse<
   async urlSearchParams(): Promise<URLSearchParams> {
     const text = await super.text();
     const params = new URLSearchParams(text);
+    if (!this.responseSchema) return params;
 
-    if (this.responseSchema) {
-      // Convert URLSearchParams to plain object for validation
-      const obj = urlSearchParamsToObject(params);
+    // Convert URLSearchParams to plain object for validation
+    const obj = urlSearchParamsToObject(params);
 
-      // Validate the object against schema
-      const validatedData = this.adapter.parse(this.responseSchema, obj);
+    // Validate the object against schema
+    const validatedData = await this.parseResponseBody(obj);
 
-      // If validation changes data, create new URLSearchParams with validated values
-      if (validatedData && typeof validatedData === "object") {
-        return objectToUrlSearchParams(validatedData as Record<string, unknown>);
-      } else {
-        // Same as formData, must return object to be representable as URLSearchParams.
-        throw new Error(
-          "Schema validation result is not an object, cannot be converted to URLSearchParams"
-        );
-      }
+    // If validation changes data, create new URLSearchParams with validated values
+    if (validatedData && typeof validatedData === "object") {
+      return objectToUrlSearchParams(validatedData as Record<string, unknown>);
     }
 
-    return params;
+    // Same as formData, must return object to be representable as URLSearchParams.
+    throw new Error(
+      "Schema validation result is not an object, cannot be converted to URLSearchParams"
+    );
   }
 }

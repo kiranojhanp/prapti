@@ -12,7 +12,38 @@ export interface ValidationAdapter<TSchema = unknown> {
    * @throws Validation error if data doesn't match schema
    */
   parse(schema: TSchema, data: unknown): unknown;
+
+  /**
+   * Async variant used for schemas with async refinements/transforms
+   * (for example Zod's `parseAsync`). When present, Prapti prefers this
+   * over `parse` so async schemas are supported end-to-end.
+   */
+  parseAsync?(schema: TSchema, data: unknown): Promise<unknown>;
 }
+
+/**
+ * Where a validation failure originated.
+ */
+export type ValidationSource =
+  | "request.body"
+  | "request.headers"
+  | "response.body"
+  | "response.headers";
+
+/**
+ * Minimal request information attached to validation errors.
+ */
+export interface PraptiRequestContext {
+  url: string;
+  method: string;
+}
+
+/**
+ * When response headers are validated.
+ * - `"lazy"` (default): validate on first `validatedHeaders` access, consistent with body validation.
+ * - `"eager"`: validate as soon as the response is wrapped, so failures reject `fetch()`.
+ */
+export type ResponseHeaderValidation = "lazy" | "eager";
 
 /**
  * Serialization adapter for transforming request/response payloads.
@@ -39,6 +70,8 @@ export type HeaderValidationMode = "preserve" | "strict";
 export interface PraptiConfig {
   serializer?: SerializationAdapter;
   headerValidationMode?: HeaderValidationMode;
+  /** Response header validation timing. Defaults to `"lazy"`. */
+  responseHeaderValidation?: ResponseHeaderValidation;
 }
 
 /**

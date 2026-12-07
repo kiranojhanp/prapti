@@ -4,15 +4,19 @@
  */
 export { zodAdapter } from "./adapters/zod";
 export { yupAdapter } from "./adapters/yup";
-export { valibotAdapter } from "./adapters/valibot";
+export { valibotAdapter, ValibotValidationError } from "./adapters/valibot";
 export { ValidatedResponse } from "./response";
 export { Prapti, prapti } from "./prapti";
+export { PraptiValidationError } from "./errors";
 export type {
   HeaderValidationMode,
   InferOutput,
   PraptiConfig,
   PraptiOptions,
+  PraptiRequestContext,
+  ResponseHeaderValidation,
   SerializationAdapter,
   ValidateOptions,
   ValidationAdapter,
+  ValidationSource,
 } from "./types";

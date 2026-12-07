@@ -1,8 +1,13 @@
-import { describe, test, expect, beforeAll, beforeEach, afterEach } from "bun:test";
+import { describe as baseDescribe, test, expect, beforeAll, beforeEach, afterEach } from "bun:test";
+
 import { Prapti } from "../src/index";
 import { zodAdapter } from "../src/adapters/zod";
 import { z } from "zod";
 import { createFetchMock } from "./helpers/fetch-mock";
+
+// These suites hit real HTTP endpoints; opt in with RUN_INTEGRATION=1.
+const describe =
+  process.env.RUN_INTEGRATION === "1" ? baseDescribe : baseDescribe.skip;
 
 describe("FormData and URLSearchParams validation", () => {
   let prapti: Prapti<z.ZodSchema>;

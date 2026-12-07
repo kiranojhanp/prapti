@@ -28,7 +28,7 @@
  *     - schema transforms data
  *     - validation error propagates as throw
  *     - requestHeadersSchema validation error cancels the request
- *     - responseHeadersSchema validation error throws synchronously in constructor
+ *     - responseHeadersSchema validation error throws lazily on validatedHeaders access
  * 16. Network / runtime error propagation
  */
 
@@ -929,25 +929,37 @@ describe("15. Validation layer edge cases", () => {
       expect(headers["x-user-id"]).toBe(42);
     });
 
-    test("responseHeadersSchema failure throws during ValidatedResponse construction", async () => {
+    test("responseHeadersSchema failure throws lazily on validatedHeaders access", async () => {
       fetchMock.useMockFetch(() =>
         makeResponse(null, { headers: { "x-required": "not-a-number" } })
       );
       const prapti = new Prapti(zodAdapter);
       const schema = z.object({ "x-required": z.coerce.number().int().positive() });
-      // The constructor validates immediately, so the fetch promise rejects
+      const res = await prapti.fetch("https://example.com/", {
+        validate: { response: { headers: schema } },
+      });
+      expect(() => res.validatedHeaders).toThrow();
+    });
+
+    test("responseHeadersSchema failure rejects fetch when validation is eager", async () => {
+      fetchMock.useMockFetch(() =>
+        makeResponse(null, { headers: { "x-required": "not-a-number" } })
+      );
+      const prapti = new Prapti(zodAdapter, { responseHeaderValidation: "eager" });
+      const schema = z.object({ "x-required": z.coerce.number().int().positive() });
       await expect(
         prapti.fetch("https://example.com/", { validate: { response: { headers: schema } } })
       ).rejects.toThrow();
     });
 
-    test("responseHeadersSchema missing required header throws", async () => {
+    test("responseHeadersSchema missing required header throws on access", async () => {
       fetchMock.useMockFetch(() => makeResponse(null, { headers: { "content-type": "application/json" } }));
       const prapti = new Prapti(zodAdapter);
       const schema = z.object({ "x-request-id": z.string() });
-      await expect(
-        prapti.fetch("https://example.com/", { validate: { response: { headers: schema } } })
-      ).rejects.toThrow();
+      const res = await prapti.fetch("https://example.com/", {
+        validate: { response: { headers: schema } },
+      });
+      expect(() => res.validatedHeaders).toThrow();
     });
   });
 

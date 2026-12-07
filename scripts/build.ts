@@ -26,13 +26,13 @@ await Promise.all([
     ...defaultBuildConfig,
     plugins: [dts()],
     format: "esm",
-    naming: "[dir]/[name].esm.js",
+    naming: "[dir]/[name].mjs",
   }),
 
   Bun.build({
     ...defaultBuildConfig,
     format: "cjs",
-    naming: "[dir]/[name].cjs.js",
+    naming: "[dir]/[name].cjs",
   }),
 ]);
 const timeEnd = performance.now();

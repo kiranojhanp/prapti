@@ -1,8 +1,13 @@
-import { describe, test, expect, beforeAll, beforeEach, afterEach } from "bun:test";
+import { describe as baseDescribe, test, expect, beforeAll, beforeEach, afterEach } from "bun:test";
+
 import { Prapti } from "../src/index";
 import { zodAdapter } from "../src/adapters/zod";
 import { z } from "zod";
 import { createFetchMock } from "./helpers/fetch-mock";
+
+// These suites hit real HTTP endpoints; opt in with RUN_INTEGRATION=1.
+const describe =
+  process.env.RUN_INTEGRATION === "1" ? baseDescribe : baseDescribe.skip;
 
 describe("Header validation with Zod", () => {
   let prapti: Prapti<z.ZodSchema>;
@@ -204,11 +209,14 @@ describe("Header validation with Zod", () => {
         "x-custom-required-header": z.string(), // This header won't exist
       });
 
-      await expect(
-        prapti.fetch("https://jsonplaceholder.typicode.com/posts/1", {
+      const response = await prapti.fetch(
+        "https://jsonplaceholder.typicode.com/posts/1",
+        {
           validate: { response: { headers: StrictResponseHeadersSchema } },
-        }),
-      ).rejects.toThrow(); // Should throw when required header is missing
+        },
+      );
+      // Response headers are validated lazily on access
+      expect(() => response.validatedHeaders).toThrow();
     });
 
     test("should normalize header names to lowercase", async () => {

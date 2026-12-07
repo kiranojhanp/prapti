@@ -1,7 +1,8 @@
 import type { ValidationAdapter } from "../types";
 
 // Standard Schema spec (https://github.com/standard-schema/standard-schema)
-type ValibotResult<O> = { value: O } | { issues: ArrayLike<unknown> };
+type ValibotIssue = { message?: string };
+type ValibotResult<O> = { value: O } | { issues: ArrayLike<ValibotIssue> };
 type ValibotSchema<O = unknown> = {
   readonly "~standard": {
     readonly version: 1;
@@ -12,26 +13,45 @@ type ValibotSchema<O = unknown> = {
 };
 
 /**
+ * Structured error preserving Valibot's issues (instead of flattening them
+ * into a message string). Exposed as `cause` on `PraptiValidationError`.
+ */
+export class ValibotValidationError extends Error {
+  readonly issues: ArrayLike<ValibotIssue>;
+
+  constructor(issues: ArrayLike<ValibotIssue>) {
+    const message = Array.from(issues)
+      .map((issue) => issue?.message ?? "Unknown issue")
+      .join("; ");
+    super(`Valibot validation failed: ${message}`);
+    this.name = "ValibotValidationError";
+    this.issues = issues;
+  }
+}
+
+function unwrap<O>(result: ValibotResult<O>): O {
+  if ("issues" in result) {
+    throw new ValibotValidationError(result.issues);
+  }
+  return result.value;
+}
+
+/**
  * Adapter for Valibot (https://valibot.dev).
  * Import directly for tree-shaking: import { valibotAdapter } from "prapti/adapters/valibot"
- *
- * Note: async schemas are not supported. Use synchronous schemas
- * (v.string(), v.object(), etc.) without async actions.
  */
 export const valibotAdapter: ValidationAdapter<ValibotSchema> = {
   parse: <O>(schema: ValibotSchema<O>, data: unknown): O => {
     const result = schema["~standard"].validate(data);
     if (result instanceof Promise) {
       throw new Error(
-        "Valibot async schemas are not supported. Use synchronous schemas (v.string(), v.object(), etc.) without async actions."
+        "Valibot returned an async result. Prapti uses parseAsync automatically when available — this sync path is only hit for synchronous header validation."
       );
     }
-    if ("issues" in result) {
-      const msg = Array.from(result.issues as ArrayLike<{ message?: string }>)
-        .map((i) => i?.message ?? "Unknown issue")
-        .join("; ");
-      throw new Error(`Valibot validation failed: ${msg}`);
-    }
-    return result.value;
+    return unwrap(result);
   },
+  parseAsync: async <O>(
+    schema: ValibotSchema<O>,
+    data: unknown
+  ): Promise<O> => unwrap(await schema["~standard"].validate(data)),
 };

@@ -194,7 +194,7 @@ For FormData, non-string values are stringified by default (matching native beha
 
 ## Adapters
 
-Import only the adapter you use — unused adapters are tree-shaken from your bundle.
+Import only the adapter you use — unused adapters are tree-shaken from your bundle. Validation libraries are optional peer dependencies, so install only the one(s) you need.
 
 ```typescript
 import { zodAdapter } from "prapti/adapters/zod";
@@ -229,8 +229,11 @@ const { fetch } = prapti(zodAdapter, {
     parse: JSON.parse,
   },
   headerValidationMode: "preserve", // "preserve" | "strict"
+  responseHeaderValidation: "lazy", // "lazy" | "eager"
 });
 ```
+
+Response headers are validated lazily on first `validatedHeaders` access by default, matching how response bodies are validated. Set `responseHeaderValidation: "eager"` to reject `fetch()` when headers don't match.
 
 ### `PraptiOptions`
 
@@ -268,22 +271,29 @@ Extends the native `Response` with:
 
 ## Error handling
 
-Prapti throws two kinds of errors: validation errors from your schema library, and network errors from the underlying `fetch`.
+Validation failures are wrapped in `PraptiValidationError`, which tells you _what_ failed and keeps the original library error as `cause`:
 
 ```typescript
+import { PraptiValidationError } from "prapti";
+
 try {
   const response = await fetch("/api/users", {
     validate: { response: { body: UserSchema } },
   });
   const users = await response.json();
 } catch (error) {
-  if (error instanceof ZodError) {
-    // API response didn't match UserSchema
+  if (error instanceof PraptiValidationError) {
+    error.source; // "request.body" | "request.headers" | "response.body" | "response.headers"
+    error.url;
+    error.method;
+    error.cause; // the original ZodError / ValibotValidationError / etc.
   } else {
     // Network or fetch error
   }
 }
 ```
+
+Schemas with async refinements are supported automatically: Prapti uses the adapter's async parser when one is available (`zodAdapter.parseAsync`, `yupAdapter.parseAsync`, `valibotAdapter.parseAsync`).
 
 ---
 

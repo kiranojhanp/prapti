@@ -1,7 +1,12 @@
-import { describe, test, expect, beforeAll } from "bun:test";
+import { describe as baseDescribe, test, expect, beforeAll } from "bun:test";
+
 import { Prapti, prapti } from "../src/index";
 import { zodAdapter } from "../src/adapters/zod";
 import { z } from "zod";
+
+// These suites hit real HTTP endpoints; opt in with RUN_INTEGRATION=1.
+const describe =
+  process.env.RUN_INTEGRATION === "1" ? baseDescribe : baseDescribe.skip;
 
 // Zod schemas for JSONPlaceholder API
 const UserSchema = z.object({
