@@ -26,11 +26,13 @@ jobs:
 
       - name: Check if version is already released
         id: version-check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="${{ steps.package-version.outputs.current-version }}"
-          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "Tag v$VERSION already exists — skipping release."
+            echo "Release v$VERSION already exists — skipping."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
