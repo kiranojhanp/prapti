@@ -1,4 +1,4 @@
-![prapti](media/logo.png)
+<img src="media/banner.png" alt="Prapti: type-safe fetch with runtime schema validation" width="100%" />
 
 # Prapti
 
