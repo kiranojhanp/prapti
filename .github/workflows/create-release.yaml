@@ -1,15 +1,13 @@
 name: Create releases
 
 on:
-  push:
-    branches:
-      - main
-
   workflow_dispatch:
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,16 +24,19 @@ jobs:
         id: package-version
         uses: martinbeentjes/npm-get-version-action@v1.3.1
 
-      - name: Check if version exists
+      - name: Check if version is already released
         id: version-check
         run: |
-          if npm view ${{ github.event.repository.name }}@${{ steps.package-version.outputs.current-version }} version; then
-            echo "Version already exists"
-            exit 1
+          VERSION="${{ steps.package-version.outputs.current-version }}"
+          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Tag v$VERSION already exists — skipping release."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
-        continue-on-error: true
 
       - name: Generate Changelog
+        if: steps.version-check.outputs.exists != 'true'
         id: changelog
         uses: TriPSs/conventional-changelog-action@v5
         with:
@@ -47,11 +48,14 @@ jobs:
           skip-version-file: true
           skip-git-pull: true
           skip-commit: true
+          skip-tag: true
 
       - name: Build
+        if: steps.version-check.outputs.exists != 'true'
         run: bun run build
 
       - name: Create GitHub Release
+        if: steps.version-check.outputs.exists != 'true'
         uses: actions/create-release@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
