@@ -8,6 +8,7 @@
 [![Bundle Size](https://badgen.net/bundlephobia/minzip/prapti)](https://bundlephobia.com/result?p=prapti)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](#license)
 [![Issues](https://img.shields.io/github/issues/kiranojhanp/prapti)](https://github.com/kiranojhanp/prapti/issues)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/kiranojhanp/prapti)
 
 ---
 
